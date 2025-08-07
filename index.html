@@ -1,0 +1,709 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Enhanced Orientation Mode App with Weather Background</title>
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    margin: 0; padding: 20px;
+    transition: background-color 0.8s, color 0.4s;
+    background-size: cover;
+    background-position: center;
+    color: black;
+  }
+  body.dark {
+    color: white;
+  }
+  #controls {
+    position: fixed;
+    top: 10px; right: 10px;
+    z-index: 15;
+  }
+  #darkToggle,
+  #voiceToggle {
+    background-color: #d3d3d3;
+    color: #333333;
+    border: none;
+    border-radius: 12px;
+    padding: 6px 10px;
+    font-weight: bold;
+    cursor: pointer;
+    margin-left: 8px;
+    transition: background-color 0.3s;
+  }
+  #darkToggle:hover,
+  #voiceToggle:hover {
+    background-color: #a9a9a9;
+  }
+  button.general {
+    background-color: #a8d5a2;
+    border: none;
+    border-radius: 12px;
+    color: #1b3a1a;
+    font-weight: bold;
+    padding: 6px 10px;
+    cursor: pointer;
+    margin: 6px 3px 0 3px;
+    transition: background-color 0.3s;
+  }
+  button.general:hover {
+    background-color: #8cc46e;
+  }
+  button.reset,
+  button.stop {
+    background-color: #f9b5b5;
+    color: #6a1a1a;
+  }
+  button.reset:hover,
+  button.stop:hover {
+    background-color: #e07b7b;
+  }
+  #content {
+    max-width: 450px;
+    margin: 120px auto 40px;
+    background: rgba(255 255 255 / 0.85);
+    border-radius: 12px;
+    padding: 20px;
+    box-shadow: 0 0 15px rgba(0,0,0,0.3);
+    text-align: center;
+  }
+  body.dark #content {
+    background: rgba(18 18 18 / 0.85);
+    box-shadow: 0 0 15px rgba(255,255,255,0.2);
+  }
+  input[type="time"] {
+    font-size: 1rem;
+    padding: 6px;
+    margin-bottom: 12px;
+  }
+  .timer-display, .stopwatch-display {
+    font-size: 3rem;
+    margin: 16px 0;
+  }
+  ul#lapTimes {
+    text-align: left;
+    max-height: 120px;
+    overflow-y: auto;
+    padding-left: 20px;
+    margin-top: 12px;
+  }
+  #statusPanel {
+    position: fixed;
+    bottom: 10px;
+    left: 10px;
+    font-size: 0.85rem;
+    background: rgba(0,0,0,0.4);
+    color: white;
+    padding: 8px 12px;
+    border-radius: 10px;
+    max-width: 90vw;
+    z-index: 20;
+  }
+  #refreshWeatherBtn {
+    background-color: #a8d5a2;
+    border: none;
+    border-radius: 12px;
+    color: #1b3a1a;
+    font-weight: bold;
+    padding: 6px 10px;
+    cursor: pointer;
+    margin: 10px auto 0;
+    display: block;
+    transition: background-color 0.3s;
+  }
+  #refreshWeatherBtn:hover {
+    background-color: #8cc46e;
+  }
+  #voiceCommandDisplay {
+    margin-top: 10px;
+    font-style: italic;
+    color: #555;
+    min-height: 1.2em;
+  }
+</style>
+</head>
+<body>
+
+<div id="controls">
+  <button id="darkToggle">🌙 Dark Mode</button>
+  <button id="voiceToggle">🎙 Start Voice</button>
+</div>
+
+<div id="content">
+  <!-- Content dynamically inserted here -->
+</div>
+
+<div id="statusPanel" aria-live="polite" aria-atomic="true">
+  <div>Session time: <span id="sessionTime">0s</span></div>
+  <div>Battery: <span id="batteryStatus">N/A</span></div>
+  <div>Network: <span id="networkStatus">Online</span></div>
+  <div>Notifications: <span id="notificationStatus">Unknown</span></div>
+  <div>Last voice command: <span id="voiceCommandDisplay">None</span></div>
+</div>
+
+<script>
+  const content = document.getElementById("content");
+  const darkToggle = document.getElementById("darkToggle");
+  const voiceToggle = document.getElementById("voiceToggle");
+
+  const sessionTimeEl = document.getElementById("sessionTime");
+  const batteryStatusEl = document.getElementById("batteryStatus");
+  const networkStatusEl = document.getElementById("networkStatus");
+  const notificationStatusEl = document.getElementById("notificationStatus");
+  const voiceCommandDisplay = document.getElementById("voiceCommandDisplay");
+
+  let darkMode = false;
+  let listening = false;
+
+  let alarmTime = "";
+  let alarmTimeout = null;
+  let alarmRinging = false;
+  let snoozeTimeout = null;
+
+  let stopwatchTime = 0;
+  let stopwatchInterval = null;
+  let stopwatchRunning = false;
+  let laps = [];
+
+  let timerTime = 60;
+  let timerInterval = null;
+  let timerRunning = false;
+
+  let weatherData = null;
+  let forecastData = null;
+  let userLocation = null;
+
+  let recognition;
+  let lastVoiceCommand = "";
+
+  let sessionStart = Date.now();
+
+  // Vibrate helper
+  function vibrate(duration = 50) {
+    if (navigator.vibrate) navigator.vibrate(duration);
+  }
+
+  // Session timer update
+  setInterval(() => {
+    const seconds = Math.floor((Date.now() - sessionStart) / 1000);
+    sessionTimeEl.textContent = seconds + "s";
+  }, 1000);
+
+  // Battery status
+  if (navigator.getBattery) {
+    navigator.getBattery().then(battery => {
+      function updateBattery() {
+        const pct = Math.round(battery.level * 100) + "%";
+        const charging = battery.charging ? "⚡ Charging" : "🔋 Not charging";
+        batteryStatusEl.textContent = `${pct} ${charging}`;
+      }
+      updateBattery();
+      battery.addEventListener('chargingchange', updateBattery);
+      battery.addEventListener('levelchange', updateBattery);
+    });
+  } else {
+    batteryStatusEl.textContent = "Not supported";
+  }
+
+  // Network status
+  function updateNetwork() {
+    networkStatusEl.textContent = navigator.onLine ? "Online" : "Offline";
+  }
+  window.addEventListener('online', updateNetwork);
+  window.addEventListener('offline', updateNetwork);
+  updateNetwork();
+
+  // Notification permission
+  function updateNotificationPermission() {
+    notificationStatusEl.textContent = Notification.permission;
+  }
+  if ('Notification' in window) {
+    updateNotificationPermission();
+    Notification.requestPermission().then(updateNotificationPermission);
+  } else {
+    notificationStatusEl.textContent = "Not supported";
+  }
+
+  function getOrientation() {
+    let angle = 0;
+    let type = "";
+
+    if(window.screen.orientation && window.screen.orientation.type) {
+      type = window.screen.orientation.type;
+    } else if(typeof window.orientation === 'number') {
+      angle = window.orientation;
+      if(angle === 0) type = "portrait-primary";
+      else if(angle === 180) type = "portrait-secondary";
+      else if(angle === 90) type = "landscape-primary";
+      else if(angle === -90 || angle === 270) type = "landscape-secondary";
+      else type = "portrait-primary";
+    } else {
+      type = window.innerWidth > window.innerHeight ? "landscape-primary" : "portrait-primary";
+    }
+
+    return { type, angle };
+  }
+
+  function formatTime(s) {
+    const m = Math.floor(s/60);
+    const sec = s % 60;
+    return `${m}:${sec < 10 ? '0' : ''}${sec}`;
+  }
+
+  // Alarm functions with snooze
+  function setAlarmChecker() {
+    if(alarmTimeout) clearTimeout(alarmTimeout);
+    if(!alarmTime) return;
+
+    const now = new Date();
+    const [h, m] = alarmTime.split(":").map(Number);
+    const alarmDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m, 0);
+
+    let diff = alarmDate.getTime() - now.getTime();
+    if(diff < 0) diff += 24*60*60*1000;
+
+    alarmTimeout = setTimeout(() => {
+      alarmRinging = true;
+      alert("⏰ Alarm ringing!");
+      playSound();
+      speak("Alarm ringing");
+      renderContent();
+    }, diff);
+  }
+
+  function snoozeAlarm() {
+    if(!alarmRinging) return;
+    alarmRinging = false;
+    alert("Snoozed 5 minutes");
+    snoozeTimeout = setTimeout(() => {
+      alarmRinging = true;
+      alert("⏰ Alarm ringing!");
+      playSound();
+      speak("Alarm ringing");
+      renderContent();
+    }, 5 * 60 * 1000);
+    renderContent();
+  }
+
+  // Stopwatch functions
+  function startStopwatch() {
+    if(stopwatchRunning) return;
+    stopwatchRunning = true;
+    stopwatchInterval = setInterval(() => {
+      stopwatchTime++;
+      renderContent();
+    }, 1000);
+  }
+  function stopStopwatch() {
+    stopwatchRunning = false;
+    clearInterval(stopwatchInterval);
+  }
+  function resetStopwatch() {
+    stopStopwatch();
+    stopwatchTime = 0;
+    laps = [];
+    renderContent();
+  }
+  function addLap() {
+    if(!stopwatchRunning) return;
+    laps.push(formatTime(stopwatchTime));
+    vibrate(100);
+    renderContent();
+  }
+
+  // Timer functions
+  function startTimer() {
+    if(timerRunning) return;
+    timerRunning = true;
+    timerInterval = setInterval(() => {
+      if(timerTime > 0) {
+        timerTime--;
+        renderContent();
+        if(timerTime === 0) {
+          alert("⏳ Timer Done!");
+          playSound();
+          speak("Timer finished");
+          stopTimer();
+        }
+      }
+    }, 1000);
+  }
+  function stopTimer() {
+    timerRunning = false;
+    clearInterval(timerInterval);
+  }
+  function resetTimer() {
+    stopTimer();
+    timerTime = 60;
+    renderContent();
+  }
+
+  function playSound() {
+    const audio = new Audio("https://actions.google.com/sounds/v1/alarms/beep_short.ogg");
+    audio.play();
+  }
+
+  function speak(text) {
+    if('speechSynthesis' in window) {
+      const utter = new SpeechSynthesisUtterance(text);
+      window.speechSynthesis.speak(utter);
+    }
+  }
+
+  async function fetchWeather() {
+    if(!userLocation) {
+      try {
+        userLocation = await new Promise((res, rej) => {
+          navigator.geolocation.getCurrentPosition(pos => res({lat: pos.coords.latitude, lon: pos.coords.longitude}), rej, {timeout: 5000});
+        });
+      } catch(e) {
+        weatherData = {error: "Location not available"};
+        renderContent();
+        updateBackground();
+        return;
+      }
+    }
+
+    const lat = userLocation.lat.toFixed(4);
+    const lon = userLocation.lon.toFixed(4);
+
+    const urlCurrent = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true&timezone=auto`;
+    const urlForecast = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&daily=temperature_2m_max,temperature_2m_min,weathercode&forecast_days=2&timezone=auto`;
+
+    try {
+      let res = await fetch(urlCurrent);
+      let data = await res.json();
+      if(data.current_weather) {
+        weatherData = data.current_weather;
+      } else {
+        weatherData = {error: "Weather unavailable"};
+      }
+
+      res = await fetch(urlForecast);
+      data = await res.json();
+      if(data.daily) {
+        forecastData = data.daily;
+      } else {
+        forecastData = null;
+      }
+    } catch(e) {
+      weatherData = {error: "Weather fetch error"};
+      forecastData = null;
+    }
+
+    updateBackground();
+    renderContent();
+  }
+
+  function weatherCodeToDescription(code) {
+    const map = {
+      0: "Clear sky",
+      1: "Mainly clear",
+      2: "Partly cloudy",
+      3: "Overcast",
+      45: "Fog",
+      48: "Depositing rime fog",
+      51: "Light drizzle",
+      53: "Moderate drizzle",
+      55: "Dense drizzle",
+      56: "Light freezing drizzle",
+      57: "Dense freezing drizzle",
+      61: "Slight rain",
+      63: "Moderate rain",
+      65: "Heavy rain",
+      66: "Light freezing rain",
+      67: "Heavy freezing rain",
+      71: "Slight snow fall",
+      73: "Moderate snow fall",
+      75: "Heavy snow fall",
+      77: "Snow grains",
+      80: "Slight rain showers",
+      81: "Moderate rain showers",
+      82: "Violent rain showers",
+      85: "Slight snow showers",
+      86: "Heavy snow showers",
+      95: "Thunderstorm",
+      96: "Thunderstorm with slight hail",
+      99: "Thunderstorm with heavy hail"
+    };
+    return map[code] || "Unknown";
+  }
+
+  // Map weather codes to background images
+  function weatherCodeToBackground(code) {
+    const images = {
+      0: "https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=1350&q=80",
+      1: "https://images.unsplash.com/photo-1502082553048-f009c37129b9?auto=format&fit=crop&w=1350&q=80",
+      2: "https://images.unsplash.com/photo-1499346030926-9a72daac6c63?auto=format&fit=crop&w=1350&q=80",
+      3: "https://images.unsplash.com/photo-1504384308090-c894fdcc538d?auto=format&fit=crop&w=1350&q=80",
+      45: "https://images.unsplash.com/photo-1504384308090-c894fdcc538d?auto=format&fit=crop&w=1350&q=80",
+      48: "https://images.unsplash.com/photo-1504384308090-c894fdcc538d?auto=format&fit=crop&w=1350&q=80",
+      51: "https://images.unsplash.com/photo-1527766833261-b09c3163a791?auto=format&fit=crop&w=1350&q=80",
+      53: "https://images.unsplash.com/photo-1527766833261-b09c3163a791?auto=format&fit=crop&w=1350&q=80",
+       55: "https://images.unsplash.com/photo-1527766833261-b09c3163a791?auto=format&fit=crop&w=1350&q=80",
+      56: "https://images.unsplash.com/photo-1527766833261-b09c3163a791?auto=format&fit=crop&w=1350&q=80",
+      57: "https://images.unsplash.com/photo-1527766833261-b09c3163a791?auto=format&fit=crop&w=1350&q=80",
+      61: "https://images.unsplash.com/photo-1501594907352-04cda38ebc29?auto=format&fit=crop&w=1350&q=80",
+      63: "https://images.unsplash.com/photo-1501594907352-04cda38ebc29?auto=format&fit=crop&w=1350&q=80",
+      65: "https://images.unsplash.com/photo-1501594907352-04cda38ebc29?auto=format&fit=crop&w=1350&q=80",
+      66: "https://images.unsplash.com/photo-1501594907352-04cda38ebc29?auto=format&fit=crop&w=1350&q=80",
+      67: "https://images.unsplash.com/photo-1501594907352-04cda38ebc29?auto=format&fit=crop&w=1350&q=80",
+      71: "https://images.unsplash.com/photo-1486308510493-cb03e235e3a4?auto=format&fit=crop&w=1350&q=80",
+      73: "https://images.unsplash.com/photo-1486308510493-cb03e235e3a4?auto=format&fit=crop&w=1350&q=80",
+      75: "https://images.unsplash.com/photo-1486308510493-cb03e235e3a4?auto=format&fit=crop&w=1350&q=80",
+      77: "https://images.unsplash.com/photo-1486308510493-cb03e235e3a4?auto=format&fit=crop&w=1350&q=80",
+      80: "https://images.unsplash.com/photo-1501594907352-04cda38ebc29?auto=format&fit=crop&w=1350&q=80",
+      81: "https://images.unsplash.com/photo-1501594907352-04cda38ebc29?auto=format&fit=crop&w=1350&q=80",
+      82: "https://images.unsplash.com/photo-1501594907352-04cda38ebc29?auto=format&fit=crop&w=1350&q=80",
+      85: "https://images.unsplash.com/photo-1486308510493-cb03e235e3a4?auto=format&fit=crop&w=1350&q=80",
+      86: "https://images.unsplash.com/photo-1486308510493-cb03e235e3a4?auto=format&fit=crop&w=1350&q=80",
+      95: "https://images.unsplash.com/photo-1504384308090-c894fdcc538d?auto=format&fit=crop&w=1350&q=80",
+      96: "https://images.unsplash.com/photo-1504384308090-c894fdcc538d?auto=format&fit=crop&w=1350&q=80",
+      99: "https://images.unsplash.com/photo-1504384308090-c894fdcc538d?auto=format&fit=crop&w=1350&q=80"
+    };
+    return images[code] || images[0];
+  }
+
+  function updateBackground() {
+    if(weatherData && !weatherData.error) {
+      const url = weatherCodeToBackground(weatherData.weathercode);
+      document.body.style.backgroundImage = `
+        linear-gradient(rgba(0,0,0,0.35), rgba(0,0,0,0.35)),
+        url(${url})
+      `;
+      document.body.style.backgroundSize = "cover";
+      document.body.style.backgroundPosition = "center";
+    } else {
+      document.body.style.backgroundImage = "";
+      document.body.style.backgroundColor = darkMode ? "#121212" : "#f0f0f0";
+    }
+  }
+
+  // Render functions for each mode
+
+  function renderAlarm() {
+    return `
+      <h2>⏰ Alarm Clock (Portrait Upright)</h2>
+      <label for="alarmTime">Set Alarm Time:</label><br />
+      <input type="time" id="alarmTime" value="${alarmTime}"/>
+      <br />
+      ${alarmRinging ? `
+        <p style="color: red; font-weight:bold;">Alarm ringing!</p>
+        <button class="reset" id="snoozeAlarmBtn">💤 Snooze 5 min</button>
+        <button class="reset" id="stopAlarmBtn">⏹ Stop</button>
+      ` : `<p><em>Alarm will ring at set time.</em></p>`}
+    `;
+  }
+
+  function renderStopwatch() {
+    return `
+      <h2>⏱ Stopwatch (Landscape Right-Side Up)</h2>
+      <div class="stopwatch-display">${formatTime(stopwatchTime)}</div>
+      <button class="general" id="startStopwatchBtn">${stopwatchRunning ? "⏸ Stop" : "▶️ Start"}</button>
+      <button class="reset" id="resetStopwatchBtn">🔄 Reset</button>
+      <button class="general" id="lapBtn" ${stopwatchRunning ? "" : "disabled"}>🏁 Lap</button>
+      <ul id="lapTimes">${laps.map(l => `<li>${l}</li>`).join("")}</ul>
+    `;
+  }
+
+  function renderTimer() {
+    return `
+      <h2>⏳ Timer (Portrait Upside Down)</h2>
+      <div class="timer-display">${formatTime(timerTime)}</div>
+      <button class="general" id="startTimerBtn">${timerRunning ? "⏸ Stop" : "▶️ Start"}</button>
+      <button class="stop" id="stopTimerBtn">⏹ Stop</button>
+      <button class="reset" id="resetTimerBtn">🔄 Reset</button>
+      <br /><small>Default 60 seconds</small>
+    `;
+  }
+
+  function renderWeather() {
+    if(weatherData && !weatherData.error) {
+      return `
+        <h2>🌤 Weather (Landscape Left-Side Up)</h2>
+        <p>Location: ${userLocation ? userLocation.lat.toFixed(2) + ", " + userLocation.lon.toFixed(2) : "N/A"}</p>
+        <p>Current Temp: ${weatherData.temperature}°C</p>
+        <p>Condition: ${weatherCodeToDescription(weatherData.weathercode)}</p>
+        ${forecastData ? `
+          <h3>Tomorrow Forecast</h3>
+          <p>Max: ${forecastData.temperature_2m_max[1]}°C, Min: ${forecastData.temperature_2m_min[1]}°C</p>
+          <p>Condition: ${weatherCodeToDescription(forecastData.weathercode[1])}</p>
+          <button id="refreshWeatherBtn">🔄 Refresh Weather</button>
+        ` : ""}
+      `;
+    } else if(weatherData && weatherData.error) {
+      return `<p>Error loading weather: ${weatherData.error}</p>`;
+    } else {
+      return `<p>Loading weather...</p>`;
+    }
+  }
+
+  function renderContent() {
+    const { type } = getOrientation();
+
+    switch(type) {
+      case "portrait-primary": // Alarm Clock
+        content.innerHTML = renderAlarm();
+        const alarmInput = document.getElementById("alarmTime");
+        if(alarmInput) {
+          alarmInput.addEventListener("change", e => {
+            alarmTime = e.target.value;
+            setAlarmChecker();
+          });
+        }
+        if(alarmRinging) {
+          document.getElementById("snoozeAlarmBtn").addEventListener("click", () => {
+            snoozeAlarm();
+          });
+          document.getElementById("stopAlarmBtn").addEventListener("click", () => {
+            alarmRinging = false;
+            if(alarmTimeout) clearTimeout(alarmTimeout);
+            if(snoozeTimeout) clearTimeout(snoozeTimeout);
+            renderContent();
+          });
+        }
+        break;
+
+      case "landscape-primary": // Stopwatch
+        content.innerHTML = renderStopwatch();
+        document.getElementById("startStopwatchBtn").addEventListener("click", () => {
+          if(stopwatchRunning) stopStopwatch();
+          else startStopwatch();
+          vibrate();
+          renderContent();
+        });
+        document.getElementById("resetStopwatchBtn").addEventListener("click", () => {
+          resetStopwatch();
+          vibrate();
+        });
+        document.getElementById("lapBtn").addEventListener("click", () => {
+          addLap();
+        });
+        break;
+
+      case "portrait-secondary": // Timer
+        content.innerHTML = renderTimer();
+        document.getElementById("startTimerBtn").addEventListener("click", () => {
+          if(timerRunning) stopTimer();
+          else startTimer();
+          vibrate();
+          renderContent();
+        });
+        document.getElementById("stopTimerBtn").addEventListener("click", () => {
+          stopTimer();
+          vibrate();
+          renderContent();
+        });
+        document.getElementById("resetTimerBtn").addEventListener("click", () => {
+          resetTimer();
+          vibrate();
+          renderContent();
+        });
+        break;
+
+      case "landscape-secondary": // Weather
+        content.innerHTML = renderWeather();
+        const refreshBtn = document.getElementById("refreshWeatherBtn");
+        if(refreshBtn) refreshBtn.addEventListener("click", () => {
+          fetchWeather();
+          vibrate();
+        });
+        if(!weatherData) fetchWeather();
+        break;
+
+      default:
+        content.innerHTML = `<p>Rotate your device to see the app features.</p>`;
+    }
+  }
+
+  // Auto-pause stopwatch and timer when page hidden
+  document.addEventListener("visibilitychange", () => {
+    if(document.hidden) {
+      if(stopwatchRunning) stopStopwatch();
+      if(timerRunning) stopTimer();
+    }
+  });
+
+  // Dark mode toggle
+  darkToggle.addEventListener("click", () => {
+    darkMode = !darkMode;
+    if(darkMode) {
+      document.body.classList.add("dark");
+      darkToggle.textContent = "☀️ Light Mode";
+    } else {
+      document.body.classList.remove("dark");
+      darkToggle.textContent = "🌙 Dark Mode";
+    }
+  });
+
+  // Voice recognition setup (webkitSpeechRecognition)
+  voiceToggle.addEventListener("click", () => {
+    if(!('webkitSpeechRecognition' in window)) {
+      alert("Speech recognition not supported in this browser.");
+      return;
+    }
+    if(!recognition) {
+      recognition = new webkitSpeechRecognition();
+      recognition.continuous = true;
+      recognition.interimResults = false;
+      recognition.lang = 'en-US';
+
+      recognition.onresult = event => {
+        for(let i = event.resultIndex; i < event.results.length; ++i) {
+          if(event.results[i].isFinal) {
+            const cmd = event.results[i][0].transcript.toLowerCase().trim();
+            lastVoiceCommand = cmd;
+            voiceCommandDisplay.textContent = cmd;
+            speak("Command received: " + cmd);
+            console.log("Voice command:", cmd);
+
+            if(cmd.includes("start timer")) startTimer();
+            if(cmd.includes("stop timer")) stopTimer();
+            if(cmd.includes("reset timer")) resetTimer();
+
+            if(cmd.includes("start stopwatch")) startStopwatch();
+            if(cmd.includes("stop stopwatch")) stopStopwatch();
+            if(cmd.includes("reset stopwatch")) resetStopwatch();
+            if(cmd.includes("lap")) addLap();
+
+            if(cmd.includes("dark mode")) {
+              darkMode = true;
+              document.body.classList.add("dark");
+              darkToggle.textContent = "☀️ Light Mode";
+            }
+            if(cmd.includes("light mode")) {
+              darkMode = false;
+              document.body.classList.remove("dark");
+              darkToggle.textContent = "🌙 Dark Mode";
+            }
+          }
+        }
+      };
+      recognition.onend = () => {
+        if(listening) recognition.start();
+      };
+    }
+    if(listening) {
+      recognition.stop();
+      listening = false;
+      voiceToggle.textContent = "🎙 Start Voice";
+    } else {
+      recognition.start();
+      listening = true;
+      voiceToggle.textContent = "🎤 Stop Listening";
+    }
+  });
+
+  // Update content on orientation change and initial load
+  window.addEventListener("orientationchange", renderContent);
+  window.addEventListener("resize", renderContent);
+  window.addEventListener("load", () => {
+    renderContent();
+    fetchWeather();
+  });
+</script>
+
+</body>
+</html>
